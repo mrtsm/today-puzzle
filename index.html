@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TODAY — Daily Visual Puzzle</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            background: #0a0a0a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            color: #fff;
+            overflow: hidden;
+        }
+        
+        #container {
+            position: relative;
+            width: 600px;
+            height: 600px;
+        }
+        
+        canvas {
+            display: block;
+            background: #000;
+        }
+        
+        .hidden {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <canvas id="gameCanvas" width="600" height="600"></canvas>
+    </div>
+
+    <script>
+        // ============================================
+        // CONSTANTS & CONFIG
+        // ============================================
+        const CANVAS_SIZE = 600;
+        const TILE_SIZE = 130;
+        const TILE_GAP = 20;
+        const GRID_SIZE = 4;
+        const GRID_OFFSET_X = (CANVAS_SIZE - (TILE_SIZE * GRID_SIZE + TILE_GAP * (GRID_SIZE - 1))) / 2;
+        const GRID_OFFSET_Y = GRID_OFFSET_X + 40; // Offset down to make room for UI
+        
+        // ============================================
+        // AUDIO SYSTEM
+        // ============================================
+        class AudioSystem {
+            constructor() {
+                this.ctx = null;
+                this.initialized = false;
+            }
+            
+            init() {
+                if (this.initialized) return;
+                this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                this.initialized = true;
+            }
+            
+            playPop(pitch = 0) {
+                if (!this.initialized) this.init();
+                
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                
+                osc.frequency.value = 400 + (pitch * 100);
+                osc.type = 'sine';
+                
+                gain.gain.setValueAtTime(0.3, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.1);
+                
+                osc.start(this.ctx.currentTime);
+                osc.stop(this.ctx.currentTime + 0.1);
+            }
+            
+            playCursorMove() {
+                if (!this.initialized) this.init();
+                
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                
+                osc.frequency.value = 200;
+                osc.type = 'square';
+                
+                gain.gain.setValueAtTime(0.1, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.05);
+                
+                osc.start(this.ctx.currentTime);
+                osc.stop(this.ctx.currentTime + 0.05);
+            }
+            
+            playCorrect() {
+                if (!this.initialized) this.init();
+                
+                [0, 4, 7, 12].forEach((note, i) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    
+                    osc.frequency.value = 440 * Math.pow(2, note / 12);
+                    osc.type = 'sine';
+                    
+                    const startTime = this.ctx.currentTime + i * 0.1;
+                    gain.gain.setValueAtTime(0.2, startTime);
+                    gain.gain.exponentialRampToValueAtTime(0.01, startTime + 0.3);
+                    
+                    osc.start(startTime);
+                    osc.stop(startTime + 0.3);
+                });
+            }
+            
+            playWrong() {
+                if (!this.initialized) this.init();
+                
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                
+                osc.frequency.value = 150;
+                osc.type = 'sawtooth';
+                
+                gain.gain.setValueAtTime(0.2, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.3);
+                
+                osc.start(this.ctx.currentTime);
+                osc.stop(this.ctx.currentTime + 0.3);
+            }
+            
+            playWin() {
+                if (!this.initialized) this.init();
+                
+                [0, 2, 4, 5, 7, 9, 11, 12].forEach((note, i) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    
+                    osc.frequency.value = 523 * Math.pow(2, note / 12);
+                    osc.type = 'sine';
+                    
+                    const startTime = this.ctx.currentTime + i * 0.08;
+                    gain.gain.setValueAtTime(0.15, startTime);
+                    gain.gain.exponentialRampToValueAtTime(0.01, startTime + 0.4);
+                    
+                    osc.start(startTime);
+                    osc.stop(startTime + 0.4);
+                });
+            }
+        }
+        
+        // ============================================
+        // PARTICLE SYSTEM (GARDEN)
+        // ============================================
+        class Particle {
+            constructor(x, y, vx, vy, color, size) {
+                this.x = x;
+                this.y = y;
+                this.vx = vx;
+                this.vy = vy;
+                this.color = color;
+                this.size = size;
+                this.alpha = 0.3 + Math.random() * 0.4;
+                this.pulse = Math.random() * Math.PI * 2;
+            }
+            
+            update(time) {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.pulse += 0.02;
+                
+                // Wrap around
+                if (this.x < 0) this.x = CANVAS_SIZE;
+                if (this.x > CANVAS_SIZE) this.x = 0;
+                if (this.y < 0) this.y = CANVAS_SIZE;
+                if (this.y > CANVAS_SIZE) this.y = 0;
+            }
+            
+            draw(ctx) {
+                const pulseAlpha = this.alpha * (0.7 + Math.sin(this.pulse) * 0.3);
+                ctx.save();
+                ctx.globalAlpha = pulseAlpha;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+        
+        class Garden {
+            constructor(streakLevel) {
+                this.particles = [];
+                this.updateStreakLevel(streakLevel);
+            }
+            
+            updateStreakLevel(level) {
+                const count = Math.min(10 + level * 5, 80);
+                const colors = this.getDailyColors();
+                
+                // Add particles if needed
+                while (this.particles.length < count) {
+                    this.particles.push(new Particle(
+                        Math.random() * CANVAS_SIZE,
+                        Math.random() * CANVAS_SIZE,
+                        (Math.random() - 0.5) * 0.3,
+                        (Math.random() - 0.5) * 0.3,
+                        colors[Math.floor(Math.random() * colors.length)],
+                        2 + Math.random() * 3
+                    ));
+                }
+                
+                // Remove excess
+                while (this.particles.length > count) {
+                    this.particles.pop();
+                }
+            }
+            
+            getDailyColors() {
+                // Daily color palette (seeded by date)
+                const palettes = [
+                    ['#FF6B9D', '#C44569', '#FEC8D8', '#957DAD'],
+                    ['#00D9FF', '#0066FF', '#6C5CE7', '#A29BFE'],
+                    ['#00E676', '#00C853', '#69F0AE', '#B2FF59'],
+                    ['#FFD93D', '#FFA41B', '#FF6347', '#FF8C42'],
+                    ['#BD10E0', '#9013FE', '#50E3C2', '#4A90E2']
+                ];
+                const dayIndex = Math.floor(Date.now() / (1000 * 60 * 60 * 24)) % palettes.length;
+                return palettes[dayIndex];
+            }
+            
+            update() {
+                this.particles.forEach(p => p.update());
+            }
+            
+            draw(ctx) {
+                this.particles.forEach(p => p.draw(ctx));
+            }
+        }
+        
+        // ============================================
+        // CELEBRATION PARTICLES
+        // ============================================
+        class CelebrationParticle {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.vx = (Math.random() - 0.5) * 8;
+                this.vy = -Math.random() * 8 - 4;
+                this.gravity = 0.3;
+                this.life = 1.0;
+                this.color = ['#FFD93D', '#FF6B9D', '#00D9FF', '#00E676', '#BD10E0'][Math.floor(Math.random() * 5)];
+                this.size = 3 + Math.random() * 4;
+            }
+            
+            update() {
+                this.vy += this.gravity;
+                this.x += this.vx;
+                this.y += this.vy;
+                this.life -= 0.02;
+                return this.life > 0;
+            }
+            
+            draw(ctx) {
+                ctx.save();
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+        
+        // ============================================
+        // TILE SYMBOLS
+        // ============================================
+        const SYMBOLS = {
+            circle: (ctx, x, y, size, color) => {
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 8;
+                ctx.beginPath();
+                ctx.arc(x, y, size * 0.35, 0, Math.PI * 2);
+                ctx.stroke();
+            },
+            
+            square: (ctx, x, y, size, color) => {
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 8;
+                const s = size * 0.6;
+                ctx.strokeRect(x - s/2, y - s/2, s, s);
+            },
+            
+            triangle: (ctx, x, y, size, color) => {
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 8;
+                ctx.beginPath();
+                const h = size * 0.7;
+                ctx.moveTo(x, y - h/2);
+                ctx.lineTo(x + h/2, y + h/2);
+                ctx.lineTo(x - h/2, y + h/2);
+                ctx.closePath();
+                ctx.stroke();
+            },
+            
+            diamond: (ctx, x, y, size, color) => {
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 8;
+                ctx.beginPath();
+                const s = size * 0.5;
+                ctx.moveTo(x, y - s);
+                ctx.lineTo(x + s, y);
+                ctx.lineTo(x, y + s);
+                ctx.lineTo(x - s, y);
+                ctx.closePath();
+                ctx.stroke();
+            },
+            
+            star: (ctx, x, y, size, color) => {
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 8;
+                ctx.beginPath();
+                for (let i = 0; i < 5; i++) {
+                    const angle = (i * 4 * Math.PI / 5) - Math.PI / 2;
+                    const r = i % 2 === 0 ? size * 0.45 : size * 0.22;
+                    const px = x + Math.cos(angle) * r;
+                    const py = y + Math.sin(angle) * r;
+                    if (i === 0) ctx.moveTo(px, py);
+                    else ctx.lineTo(px, py);
+                }
+                ctx.closePath();
+                ctx.stroke();
+            },
+            
+            plus: (ctx, x, y, size, color) => {
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 8;
+                const s = size * 0.5;
+                ctx.beginPath();
+                ctx.moveTo(x, y - s);
+                ctx.lineTo(x, y + s);
+                ctx.moveTo(x - s, y);
+                ctx.lineTo(x + s, y);
+                ctx.stroke();
+            },
+            
+            cross: (ctx, x, y, size, color) => {
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 8;
+                const s = size * 0.4;
+                ctx.beginPath();
+                ctx.moveTo(x - s, y - s);
+                ctx.lineTo(x + s, y + s);
+                ctx.moveTo(x + s, y - s);
+                ctx.lineTo(x - s, y + s);
+                ctx.stroke();
+            },
+            
+            hexagon: (ctx, x, y, size, color) => {
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 8;
+                ctx.beginPath();
+                for (let i = 0; i < 6; i++) {
+                    const angle = (i * Math.PI / 3) - Math.PI / 2;
+                    const px = x + Math.cos(angle) * size * 0.4;
+                    const py = y + Math.sin(angle) * size * 0.4;
+                    if (i === 0) ctx.moveTo(px, py);
+                    else ctx.lineTo(px, py);
+                }
+                ctx.closePath();
+                ctx.stroke();
+            }
+        };
+        
+        // ============================================
+        // GAME STATE
+        // ============================================
+        class GameState {
+            constructor() {
+                this.canvas = document.getElementById('gameCanvas');
+                this.ctx = this.canvas.getContext('2d');
+                this.audio = new AudioSystem();
+                
+                // Load streak from localStorage
+                this.loadStreak();
+                
+                // Garden
+                this.garden = new Garden(this.streak);
+                
+                // Puzzle definition (HARDCODED for Phase 1)
+                this.setupPuzzle();
+                
+                // Game state
+                this.cursorX = 0;
+                this.cursorY = 0;
+                this.selected = new Set();
+                this.strikes = 0;
+                this.solvedGroups = [];
+                this.gameOver = false;
+                this.won = false;
+                
+                // Animation state
+                this.time = 0;
+                this.cursorPulse = 0;
+                this.shakeAmount = 0;
+                this.submitting = false;
+                this.submitTimer = 0;
+                this.celebrationParticles = [];
+                this.tileAnimations = {}; // tile index -> animation data
+                
+                // Input
+                this.setupInput();
+                
+                // Start game loop
+                this.lastFrame = performance.now();
+                this.animate();
+            }
+            
+            loadStreak() {
+                const saved = localStorage.getItem('today-puzzle-streak');
+                if (saved) {
+                    const data = JSON.parse(saved);
+                    const today = new Date().toDateString();
+                    const yesterday = new Date(Date.now() - 86400000).toDateString();
+                    
+                    if (data.lastPlayed === today) {
+                        this.streak = data.streak;
+                        this.playedToday = true;
+                    } else if (data.lastPlayed === yesterday) {
+                        this.streak = data.streak;
+                        this.playedToday = false;
+                    } else {
+                        // Streak broken
+                        this.streak = 0;
+                        this.playedToday = false;
+                    }
+                } else {
+                    this.streak = 0;
+                    this.playedToday = false;
+                }
+            }
+            
+            saveStreak(won) {
+                const today = new Date().toDateString();
+                if (!this.playedToday) {
+                    const newStreak = won ? this.streak + 1 : 0;
+                    localStorage.setItem('today-puzzle-streak', JSON.stringify({
+                        streak: newStreak,
+                        lastPlayed: today
+                    }));
+                    this.streak = newStreak;
+                    this.playedToday = true;
+                }
+            }
+            
+            setupPuzzle() {
+                // Hardcoded puzzle with 4 groups:
+                // Group 1 (EASY): All CIRCLES - #00D9FF (cyan)
+                // Group 2 (MEDIUM): All SQUARES - #FFD93D (yellow)
+                // Group 3 (MEDIUM): All pointed shapes (triangle, diamond, star) - #FF6B9D (pink)
+                // Group 4 (HARD): All symmetrical multi-line (plus, cross, hexagon, second circle) - #00E676 (green)
+                
+                this.tiles = [
+                    { symbol: 'circle', color: '#00D9FF', group: 0 },
+                    { symbol: 'square', color: '#FFD93D', group: 1 },
+                    { symbol: 'triangle', color: '#FF6B9D', group: 2 },
+                    { symbol: 'plus', color: '#00E676', group: 3 },
+                    
+                    { symbol: 'diamond', color: '#FF6B9D', group: 2 },
+                    { symbol: 'circle', color: '#00D9FF', group: 0 },
+                    { symbol: 'square', color: '#FFD93D', group: 1 },
+                    { symbol: 'cross', color: '#00E676', group: 3 },
+                    
+                    { symbol: 'star', color: '#FF6B9D', group: 2 },
+                    { symbol: 'hexagon', color: '#00E676', group: 3 },
+                    { symbol: 'circle', color: '#00D9FF', group: 0 },
+                    { symbol: 'square', color: '#FFD93D', group: 1 },
+                    
+                    { symbol: 'square', color: '#FFD93D', group: 1 },
+                    { symbol: 'triangle', color: '#FF6B9D', group: 2 }, // duplicate for group
+                    { symbol: 'circle', color: '#00D9FF', group: 0 },
+                    { symbol: 'plus', color: '#00E676', group: 3 } // duplicate for group
+                ];
+                
+                this.groups = [
+                    { name: 'ALL CIRCLES', color: '#00D9FF', difficulty: 'EASY' },
+                    { name: 'ALL SQUARES', color: '#FFD93D', difficulty: 'MEDIUM' },
+                    { name: 'POINTED SHAPES', color: '#FF6B9D', difficulty: 'MEDIUM' },
+                    { name: 'SYMMETRICAL', color: '#00E676', difficulty: 'HARD' }
+                ];
+            }
+            
+            setupInput() {
+                window.addEventListener('keydown', (e) => {
+                    if (this.gameOver || this.submitting) return;
+                    
+                    const availableTiles = this.getAvailableTiles();
+                    if (availableTiles.length === 0) return;
+                    
+                    switch(e.key) {
+                        case 'ArrowLeft':
+                        case 'a':
+                        case 'A':
+                            e.preventDefault();
+                            this.moveCursor(-1, 0, availableTiles);
+                            break;
+                        case 'ArrowRight':
+                        case 'd':
+                        case 'D':
+                            e.preventDefault();
+                            this.moveCursor(1, 0, availableTiles);
+                            break;
+                        case 'ArrowUp':
+                        case 'w':
+                        case 'W':
+                            e.preventDefault();
+                            this.moveCursor(0, -1, availableTiles);
+                            break;
+                        case 'ArrowDown':
+                        case 's':
+                        case 'S':
+                            e.preventDefault();
+                            this.moveCursor(0, 1, availableTiles);
+                            break;
+                        case ' ':
+                        case 'Enter':
+                            e.preventDefault();
+                            this.toggleSelect();
+                            break;
+                    }
+                });
+            }
+            
+            getAvailableTiles() {
+                return this.tiles
+                    .map((tile, i) => ({ tile, index: i }))
+                    .filter(({ tile }) => !this.solvedGroups.includes(tile.group));
+            }
+            
+            getCurrentTileIndex() {
+                const available = this.getAvailableTiles();
+                let gridX = 0, gridY = 0;
+                
+                for (const { index } of available) {
+                    const x = index % 4;
+                    const y = Math.floor(index / 4);
+                    if (x === this.cursorX && y === this.cursorY) {
+                        return index;
+                    }
+                    if (gridY === this.cursorY && x > gridX) gridX = x;
+                    if (x > gridX) break;
+                }
+                
+                return available[0]?.index ?? -1;
+            }
+            
+            moveCursor(dx, dy, availableTiles) {
+                if (availableTiles.length === 0) return;
+                
+                // Find current tile in grid coordinates
+                const currentIndex = this.getCurrentTileIndex();
+                const currentX = currentIndex % 4;
+                const currentY = Math.floor(currentIndex / 4);
+                
+                // Calculate new position
+                let newX = currentX + dx;
+                let newY = currentY + dy;
+                
+                // Wrap around
+                if (newX < 0) newX = 3;
+                if (newX > 3) newX = 0;
+                if (newY < 0) newY = 3;
+                if (newY > 3) newY = 0;
+                
+                // Find nearest available tile at new position
+                const targetIndex = newY * 4 + newX;
+                const isAvailable = availableTiles.some(({ index }) => index === targetIndex);
+                
+                if (isAvailable) {
+                    this.cursorX = newX;
+                    this.cursorY = newY;
+                    this.audio.playCursorMove();
+                }
+            }
+            
+            toggleSelect() {
+                const tileIndex = this.getCurrentTileIndex();
+                if (tileIndex === -1) return;
+                
+                if (this.selected.has(tileIndex)) {
+                    this.selected.delete(tileIndex);
+                    this.audio.playPop(this.selected.size);
+                } else if (this.selected.size < 4) {
+                    this.selected.add(tileIndex);
+                    this.audio.playPop(this.selected.size);
+                    
+                    // Auto-submit on 4th selection
+                    if (this.selected.size === 4) {
+                        this.startSubmit();
+                    }
+                }
+            }
+            
+            startSubmit() {
+                this.submitting = true;
+                this.submitTimer = 400; // 400ms tension beat
+            }
+            
+            checkSubmission() {
+                const selectedTiles = Array.from(this.selected).map(i => this.tiles[i]);
+                const groups = selectedTiles.map(t => t.group);
+                const uniqueGroups = new Set(groups);
+                
+                if (uniqueGroups.size === 1 && groups.length === 4) {
+                    // Correct!
+                    const groupId = groups[0];
+                    this.solvedGroups.push(groupId);
+                    this.audio.playCorrect();
+                    
+                    // Start collapse animation
+                    this.selected.forEach(i => {
+                        this.tileAnimations[i] = {
+                            type: 'collapse',
+                            progress: 0
+                        };
+                    });
+                    
+                    // Check for win
+                    if (this.solvedGroups.length === 4) {
+                        setTimeout(() => {
+                            this.won = true;
+                            this.gameOver = true;
+                            this.startCelebration();
+                            this.saveStreak(true);
+                        }, 800);
+                    }
+                    
+                    this.selected.clear();
+                } else {
+                    // Wrong!
+                    this.strikes++;
+                    this.shakeAmount = 15;
+                    this.audio.playWrong();
+                    
+                    if (this.strikes >= 3) {
+                        this.gameOver = true;
+                        this.saveStreak(false);
+                    }
+                    
+                    this.selected.clear();
+                }
+                
+                this.submitting = false;
+            }
+            
+            startCelebration() {
+                this.audio.playWin();
+                
+                // Spawn celebration particles
+                for (let i = 0; i < 100; i++) {
+                    setTimeout(() => {
+                        const x = CANVAS_SIZE / 2 + (Math.random() - 0.5) * 200;
+                        const y = CANVAS_SIZE / 2;
+                        for (let j = 0; j < 5; j++) {
+                            this.celebrationParticles.push(new CelebrationParticle(x, y));
+                        }
+                    }, i * 30);
+                }
+            }
+            
+            getTilePosition(index) {
+                const x = index % 4;
+                const y = Math.floor(index / 4);
+                
+                // Adjust for solved groups (banners at top)
+                let adjustedY = y;
+                const tileGroup = this.tiles[index].group;
+                if (this.solvedGroups.includes(tileGroup)) {
+                    adjustedY = this.solvedGroups.indexOf(tileGroup) - 3;
+                }
+                
+                return {
+                    x: GRID_OFFSET_X + x * (TILE_SIZE + TILE_GAP),
+                    y: GRID_OFFSET_Y + adjustedY * (TILE_SIZE + TILE_GAP)
+                };
+            }
+            
+            drawTile(index, tile) {
+                const pos = this.getTilePosition(index);
+                const isCursor = (index % 4 === this.cursorX && Math.floor(index / 4) === this.cursorY && 
+                                 !this.solvedGroups.includes(tile.group));
+                const isSelected = this.selected.has(index);
+                
+                // Animation
+                const anim = this.tileAnimations[index];
+                let offsetY = 0;
+                let scale = 1;
+                let alpha = 1;
+                
+                if (anim) {
+                    if (anim.type === 'collapse') {
+                        anim.progress += 0.05;
+                        offsetY = -anim.progress * 200;
+                        alpha = 1 - anim.progress;
+                        if (anim.progress >= 1) {
+                            delete this.tileAnimations[index];
+                        }
+                    }
+                }
+                
+                // Shake
+                const shake = this.shakeAmount > 0 && isSelected ? 
+                    Math.sin(this.time * 0.5) * this.shakeAmount : 0;
+                
+                // Selected lift
+                if (isSelected && !anim) {
+                    offsetY = -8;
+                    scale = 1.05;
+                }
+                
+                this.ctx.save();
+                this.ctx.globalAlpha = alpha;
+                this.ctx.translate(pos.x + TILE_SIZE/2 + shake, pos.y + TILE_SIZE/2 + offsetY);
+                this.ctx.scale(scale, scale);
+                
+                // Tile background
+                this.ctx.fillStyle = 'rgba(30, 30, 40, 0.9)';
+                this.ctx.strokeStyle = 'rgba(60, 60, 80, 0.8)';
+                this.ctx.lineWidth = 2;
+                const cornerRadius = 12;
+                this.roundRect(-TILE_SIZE/2, -TILE_SIZE/2, TILE_SIZE, TILE_SIZE, cornerRadius);
+                this.ctx.fill();
+                this.ctx.stroke();
+                
+                // Cursor ring
+                if (isCursor && !this.gameOver) {
+                    const pulse = 1 + Math.sin(this.cursorPulse) * 0.15;
+                    this.ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+                    this.ctx.lineWidth = 4 * pulse;
+                    this.roundRect(-TILE_SIZE/2 - 4, -TILE_SIZE/2 - 4, TILE_SIZE + 8, TILE_SIZE + 8, cornerRadius + 4);
+                    this.ctx.stroke();
+                }
+                
+                // Selected glow
+                if (isSelected && !this.gameOver) {
+                    this.ctx.strokeStyle = tile.color;
+                    this.ctx.lineWidth = 6;
+                    this.ctx.shadowBlur = 20;
+                    this.ctx.shadowColor = tile.color;
+                    this.roundRect(-TILE_SIZE/2 - 2, -TILE_SIZE/2 - 2, TILE_SIZE + 4, TILE_SIZE + 4, cornerRadius + 2);
+                    this.ctx.stroke();
+                    this.ctx.shadowBlur = 0;
+                }
+                
+                // Draw symbol
+                const symbolFunc = SYMBOLS[tile.symbol];
+                if (symbolFunc) {
+                    symbolFunc(this.ctx, 0, 0, TILE_SIZE, tile.color);
+                }
+                
+                this.ctx.restore();
+            }
+            
+            roundRect(x, y, w, h, r) {
+                this.ctx.beginPath();
+                this.ctx.moveTo(x + r, y);
+                this.ctx.lineTo(x + w - r, y);
+                this.ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+                this.ctx.lineTo(x + w, y + h - r);
+                this.ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+                this.ctx.lineTo(x + r, y + h);
+                this.ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+                this.ctx.lineTo(x, y + r);
+                this.ctx.quadraticCurveTo(x, y, x + r, y);
+                this.ctx.closePath();
+            }
+            
+            drawUI() {
+                // Streak (top left)
+                const flameIcon = this.streak >= 100 ? '✨' : 
+                                 this.streak >= 60 ? '💜' :
+                                 this.streak >= 30 ? '💙' :
+                                 this.streak >= 14 ? '🔥' :
+                                 this.streak >= 7 ? '🔥' : '🕯️';
+                
+                this.ctx.font = 'bold 24px sans-serif';
+                this.ctx.fillStyle = '#fff';
+                this.ctx.fillText(`${flameIcon} ${this.streak}`, 30, 35);
+                
+                // Strikes (top right)
+                const strikeX = CANVAS_SIZE - 100;
+                for (let i = 0; i < 3; i++) {
+                    this.ctx.fillStyle = i < this.strikes ? '#FF6B9D' : 'rgba(100, 100, 120, 0.3)';
+                    this.ctx.beginPath();
+                    this.ctx.arc(strikeX + i * 30, 25, 8, 0, Math.PI * 2);
+                    this.ctx.fill();
+                }
+                
+                // Solved group banners
+                this.solvedGroups.forEach((groupId, index) => {
+                    const group = this.groups[groupId];
+                    const y = GRID_OFFSET_Y - 50 + index * 40;
+                    
+                    this.ctx.fillStyle = group.color;
+                    this.ctx.globalAlpha = 0.8;
+                    this.ctx.fillRect(GRID_OFFSET_X, y, TILE_SIZE * 4 + TILE_GAP * 3, 35);
+                    this.ctx.globalAlpha = 1;
+                    
+                    this.ctx.font = 'bold 16px sans-serif';
+                    this.ctx.fillStyle = '#000';
+                    this.ctx.textAlign = 'center';
+                    this.ctx.fillText(group.name, CANVAS_SIZE / 2, y + 22);
+                    this.ctx.textAlign = 'left';
+                });
+                
+                // Game over messages
+                if (this.gameOver) {
+                    this.ctx.save();
+                    this.ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+                    this.ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+                    
+                    this.ctx.font = 'bold 48px sans-serif';
+                    this.ctx.fillStyle = this.won ? '#00E676' : '#FF6B9D';
+                    this.ctx.textAlign = 'center';
+                    this.ctx.fillText(this.won ? 'SOLVED!' : 'GAME OVER', CANVAS_SIZE / 2, CANVAS_SIZE / 2 - 50);
+                    
+                    this.ctx.font = '20px sans-serif';
+                    this.ctx.fillStyle = '#fff';
+                    
+                    if (this.won) {
+                        this.ctx.fillText(`Streak: ${this.streak} 🔥`, CANVAS_SIZE / 2, CANVAS_SIZE / 2 + 10);
+                    } else {
+                        this.ctx.fillText('Better luck tomorrow!', CANVAS_SIZE / 2, CANVAS_SIZE / 2 + 10);
+                    }
+                    
+                    // Next puzzle timer
+                    const now = new Date();
+                    const tomorrow = new Date(now);
+                    tomorrow.setDate(tomorrow.getDate() + 1);
+                    tomorrow.setHours(0, 0, 0, 0);
+                    const timeLeft = tomorrow - now;
+                    const hours = Math.floor(timeLeft / (1000 * 60 * 60));
+                    const minutes = Math.floor((timeLeft % (1000 * 60 * 60)) / (1000 * 60));
+                    
+                    this.ctx.font = '18px sans-serif';
+                    this.ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+                    this.ctx.fillText(`Next puzzle in ${hours}h ${minutes}m`, CANVAS_SIZE / 2, CANVAS_SIZE / 2 + 60);
+                    
+                    this.ctx.textAlign = 'left';
+                    this.ctx.restore();
+                }
+            }
+            
+            update(deltaTime) {
+                this.time += deltaTime;
+                this.cursorPulse += deltaTime * 0.003;
+                
+                // Update garden
+                this.garden.update();
+                
+                // Update shake
+                if (this.shakeAmount > 0) {
+                    this.shakeAmount *= 0.9;
+                    if (this.shakeAmount < 0.5) this.shakeAmount = 0;
+                }
+                
+                // Update submit timer
+                if (this.submitting) {
+                    this.submitTimer -= deltaTime;
+                    if (this.submitTimer <= 0) {
+                        this.checkSubmission();
+                    }
+                }
+                
+                // Update celebration particles
+                this.celebrationParticles = this.celebrationParticles.filter(p => {
+                    p.update();
+                    return p.life > 0;
+                });
+            }
+            
+            draw() {
+                // Clear
+                this.ctx.fillStyle = '#000';
+                this.ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+                
+                // Draw garden
+                this.garden.draw(this.ctx);
+                
+                // Draw dark backdrop behind grid
+                this.ctx.fillStyle = 'rgba(10, 10, 15, 0.85)';
+                this.ctx.fillRect(
+                    GRID_OFFSET_X - 20,
+                    GRID_OFFSET_Y - 80,
+                    TILE_SIZE * 4 + TILE_GAP * 3 + 40,
+                    TILE_SIZE * 4 + TILE_GAP * 3 + 100
+                );
+                
+                // Draw tiles
+                this.tiles.forEach((tile, i) => {
+                    if (!this.solvedGroups.includes(tile.group)) {
+                        this.drawTile(i, tile);
+                    }
+                });
+                
+                // Draw celebration particles
+                this.celebrationParticles.forEach(p => p.draw(this.ctx));
+                
+                // Draw UI
+                this.drawUI();
+            }
+            
+            animate() {
+                const now = performance.now();
+                const deltaTime = now - this.lastFrame;
+                this.lastFrame = now;
+                
+                this.update(deltaTime);
+                this.draw();
+                
+                requestAnimationFrame(() => this.animate());
+            }
+        }
+        
+        // ============================================
+        // START GAME
+        // ============================================
+        window.addEventListener('load', () => {
+            new GameState();
+        });
+    </script>
+</body>
+</html>
